@@ -1,0 +1,867 @@
+import { useState, useEffect, useRef } from "react";
+
+// ── Design Tokens ─────────────────────────────────────────────────
+const C = {
+  bg:        "#05080f",
+  surface:   "#090e1a",
+  card:      "#0d1425",
+  border:    "#152038",
+  borderHi:  "#1e3056",
+  accent:    "#3b82f6",
+  accentLo:  "#3b82f614",
+  violet:    "#8b5cf6",
+  safe:      "#22c55e",
+  safeLo:    "#22c55e14",
+  warn:      "#f59e0b",
+  warnLo:    "#f59e0b14",
+  danger:    "#ef4444",
+  dangerLo:  "#ef444414",
+  critical:  "#dc2626",
+  text:      "#f1f5f9",
+  sub:       "#94a3b8",
+  muted:     "#334155",
+  white:     "#ffffff",
+};
+
+const FONT = "'Inter', 'Segoe UI', system-ui, sans-serif";
+
+// ── Shared Helpers ────────────────────────────────────────────────
+const callClaude = async (prompt) => {
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "claude-sonnet-4-6",
+      max_tokens: 1000,
+      messages: [{ role: "user", content: prompt }],
+    }),
+  });
+  const data = await res.json();
+  return data.content?.map(b => b.text || "").join("") || "";
+};
+
+const parseJSON = (raw) => {
+  try { return JSON.parse(raw.replace(/```json[\s\S]*?```|```/g, "").trim()); }
+  catch { return null; }
+};
+
+const riskColor = (r) => ({
+  SAFE: C.safe, LOW: C.safe, MEDIUM: C.warn,
+  HIGH: C.danger, CRITICAL: C.critical,
+}[r] || C.muted);
+
+const riskBg = (r) => ({
+  SAFE: C.safeLo, LOW: C.safeLo, MEDIUM: C.warnLo,
+  HIGH: C.dangerLo, CRITICAL: C.dangerLo,
+}[r] || C.accentLo);
+
+// ── Shared UI Components ──────────────────────────────────────────
+const Pill = ({ color, bg, children }) => (
+  <span style={{
+    display: "inline-flex", alignItems: "center", gap: 5,
+    background: bg || color + "18", color, borderRadius: 20,
+    padding: "3px 11px", fontSize: 11, fontWeight: 700, letterSpacing: 0.5,
+  }}>{children}</span>
+);
+
+const PrimaryBtn = ({ onClick, disabled, loading, children }) => (
+  <button onClick={onClick} disabled={disabled} style={{
+    width: "100%", padding: "13px 0", marginTop: 16,
+    borderRadius: 10, border: "none", cursor: disabled ? "not-allowed" : "pointer",
+    background: disabled
+      ? C.border
+      : "linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%)",
+    color: disabled ? C.muted : C.white,
+    fontWeight: 700, fontSize: 14, letterSpacing: 0.3,
+    fontFamily: FONT, opacity: loading ? 0.8 : 1,
+    transition: "opacity 0.2s, transform 0.1s",
+    display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
+  }}>
+    {loading && <Spinner size={14} color={C.white} />}
+    {children}
+  </button>
+);
+
+const Spinner = ({ size = 16, color = C.accent }) => {
+  const [angle, setAngle] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setAngle(a => (a + 12) % 360), 40);
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" style={{ transform: `rotate(${angle}deg)`, flexShrink: 0 }}>
+      <circle cx="8" cy="8" r="6" fill="none" stroke={color + "33"} strokeWidth="2.5" />
+      <path d="M8 2 A6 6 0 0 1 14 8" fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" />
+    </svg>
+  );
+};
+
+const TextArea = ({ value, onChange, placeholder, rows = 5 }) => (
+  <textarea value={value} onChange={onChange} placeholder={placeholder} rows={rows} style={{
+    width: "100%", background: C.bg, border: `1px solid ${C.border}`,
+    color: C.text, borderRadius: 8, padding: "12px 14px", fontSize: 13,
+    resize: "vertical", fontFamily: "monospace", boxSizing: "border-box",
+    outline: "none", lineHeight: 1.7, transition: "border-color 0.2s",
+  }}
+    onFocus={e => e.target.style.borderColor = C.accent}
+    onBlur={e => e.target.style.borderColor = C.border}
+  />
+);
+
+const TextInput = ({ value, onChange, placeholder, type = "text" }) => (
+  <input type={type} value={value} onChange={onChange} placeholder={placeholder} style={{
+    width: "100%", background: C.bg, border: `1px solid ${C.border}`,
+    color: C.text, borderRadius: 8, padding: "12px 14px", fontSize: 13,
+    outline: "none", boxSizing: "border-box", fontFamily: FONT,
+    transition: "border-color 0.2s",
+  }}
+    onFocus={e => e.target.style.borderColor = C.accent}
+    onBlur={e => e.target.style.borderColor = C.border}
+  />
+);
+
+const SectionTitle = ({ children }) => (
+  <div style={{ color: C.sub, fontSize: 10, fontWeight: 700, letterSpacing: 1.2, marginTop: 16, marginBottom: 6, textTransform: "uppercase" }}>
+    {children}
+  </div>
+);
+
+const BulletList = ({ items, color }) => items?.length > 0 && (
+  <div>{items.map((f, i) => (
+    <div key={i} style={{ display: "flex", gap: 8, marginBottom: 6, alignItems: "flex-start" }}>
+      <span style={{ color, marginTop: 1, flexShrink: 0 }}>›</span>
+      <span style={{ color: C.text, fontSize: 13, lineHeight: 1.5 }}>{f}</span>
+    </div>
+  ))}</div>
+);
+
+const InfoBlock = ({ label, color = C.accent, children }) => (
+  <div style={{
+    background: color + "10", border: `1px solid ${color}30`,
+    borderRadius: 8, padding: "12px 14px", marginTop: 12,
+  }}>
+    <div style={{ color, fontSize: 10, fontWeight: 700, letterSpacing: 1, marginBottom: 5 }}>{label}</div>
+    <div style={{ color: C.text, fontSize: 13, lineHeight: 1.6 }}>{children}</div>
+  </div>
+);
+
+const ResultShell = ({ risk, children }) => (
+  <div style={{
+    marginTop: 20, background: C.surface,
+    border: `1px solid ${riskColor(risk) + "50"}`,
+    borderRadius: 14, padding: 20,
+    animation: "fadeIn 0.3s ease",
+  }}>
+    {children}
+  </div>
+);
+
+const ScoreBadge = ({ score, color }) => (
+  <div style={{ textAlign: "center", minWidth: 56 }}>
+    <div style={{ color, fontSize: 28, fontWeight: 900, lineHeight: 1 }}>{score}</div>
+    <div style={{ color: C.muted, fontSize: 10, letterSpacing: 0.5 }}>/ 100</div>
+  </div>
+);
+
+const Notice = ({ color = C.warn, icon = "⚠️", children }) => (
+  <div style={{
+    background: color + "12", border: `1px solid ${color}35`,
+    borderRadius: 8, padding: "10px 14px", marginBottom: 16,
+    fontSize: 12, color, lineHeight: 1.5, display: "flex", gap: 8,
+  }}>
+    <span>{icon}</span><span style={{ color: C.sub }}>{children}</span>
+  </div>
+);
+
+// ── Logo ──────────────────────────────────────────────────────────
+const Logo = ({ size = 36 }) => (
+  <svg width={size} height={size} viewBox="0 0 200 200" style={{ flexShrink: 0 }}>
+    <defs>
+      <linearGradient id="shieldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#3b82f6" />
+        <stop offset="100%" stopColor="#8b5cf6" />
+      </linearGradient>
+      <linearGradient id="checkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#ffffff" />
+        <stop offset="100%" stopColor="#e0f2fe" />
+      </linearGradient>
+    </defs>
+    <path d="M100 28 L155 48 V96 C155 132 130 158 100 172 C70 158 45 132 45 96 V48 Z" fill="url(#shieldGrad)" />
+    <path d="M100 38 L145 55 V96 C145 126 124 148 100 160 C76 148 55 126 55 96 V55 Z" fill="none" stroke="#ffffff" strokeOpacity="0.25" strokeWidth="2" />
+    <path d="M76 100 L93 117 L128 80" fill="none" stroke="url(#checkGrad)" strokeWidth="9" strokeLinecap="round" strokeLinejoin="round" />
+    <circle cx="100" cy="28" r="4" fill="#3b82f6" />
+    <circle cx="155" cy="48" r="3" fill="#8b5cf6" />
+    <circle cx="45" cy="48" r="3" fill="#8b5cf6" />
+  </svg>
+);
+
+// ── Tab Definitions ───────────────────────────────────────────────
+const TABS = [
+  { icon: "🔍", label: "Phishing",     short: "Phishing" },
+  { icon: "🎭", label: "Deepfake",     short: "Deepfake" },
+  { icon: "🔑", label: "Password",     short: "Password" },
+  { icon: "📊", label: "Privacy",      short: "Privacy" },
+  { icon: "🚨", label: "Threats",      short: "Threats" },
+  { icon: "🌐", label: "URL Scan",     short: "URL" },
+  { icon: "💸", label: "UPI Scam",     short: "UPI" },
+  { icon: "🕵️", label: "Dark Web",    short: "Dark Web" },
+  { icon: "📧", label: "Email Header", short: "Email" },
+];
+
+// ── Tool: Phishing Detector ───────────────────────────────────────
+function PhishingDetector() {
+  const [input, setInput] = useState("");
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const analyze = async () => {
+    setLoading(true); setResult(null);
+    const r = parseJSON(await callClaude(
+      `Cybersecurity expert. Analyze for phishing/scam/social engineering:\n"${input}"\nRespond JSON only:\n{"risk":"LOW"|"MEDIUM"|"HIGH"|"CRITICAL","score":0-100,"verdict":"string","red_flags":["..."],"recommendation":"string"}`
+    ));
+    setResult(r || { risk: "HIGH", verdict: "Analysis failed — treat as suspicious.", red_flags: [], recommendation: "Do not interact with this content." });
+    setLoading(false);
+  };
+
+  return (
+    <div>
+      <p style={{ color: C.sub, fontSize: 13, lineHeight: 1.6, marginBottom: 14 }}>
+        Paste any suspicious email, SMS, WhatsApp message, or link. AI will check for phishing, scams, and social engineering.
+      </p>
+      <TextArea value={input} onChange={e => setInput(e.target.value)}
+        placeholder={"Paste suspicious content here…\n\nExample:\n\"Dear customer, your bank account is suspended. Click here to verify: bit.ly/verify-now\""} />
+      <PrimaryBtn onClick={analyze} disabled={loading || !input.trim()} loading={loading}>
+        {loading ? "Analyzing…" : "Analyze for Phishing"}
+      </PrimaryBtn>
+      {result && (
+        <ResultShell risk={result.risk}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 14 }}>
+            <div>
+              <Pill color={riskColor(result.risk)} bg={riskBg(result.risk)}>{result.risk} RISK</Pill>
+              <div style={{ color: C.text, marginTop: 10, fontSize: 14, lineHeight: 1.5 }}>{result.verdict}</div>
+            </div>
+            {result.score !== undefined && <ScoreBadge score={result.score} color={riskColor(result.risk)} />}
+          </div>
+          {result.red_flags?.length > 0 && (<><SectionTitle>Red flags detected</SectionTitle><BulletList items={result.red_flags} color={C.warn} /></>)}
+          <InfoBlock label="What to do" color={C.accent}>{result.recommendation}</InfoBlock>
+        </ResultShell>
+      )}
+    </div>
+  );
+}
+
+// ── Tool: Deepfake Alert ──────────────────────────────────────────
+function DeepfakeAlert() {
+  const [input, setInput] = useState("");
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const analyze = async () => {
+    setLoading(true); setResult(null);
+    const r = parseJSON(await callClaude(
+      `Deepfake & AI manipulation expert. Analyze:\n"${input}"\nJSON only:\n{"likelihood":"LOW"|"MEDIUM"|"HIGH","verdict":"string","warning_signs":["..."],"verification_steps":["..."],"tip":"string"}`
+    ));
+    setResult(r || { likelihood: "HIGH", verdict: "Could not analyze.", warning_signs: [], verification_steps: ["Verify identity through a known phone number."], tip: "Never transfer money based on a video or voice call alone." });
+    setLoading(false);
+  };
+
+  const lc = { LOW: C.safe, MEDIUM: C.warn, HIGH: C.danger };
+
+  return (
+    <div>
+      <p style={{ color: C.sub, fontSize: 13, lineHeight: 1.6, marginBottom: 14 }}>
+        Describe a suspicious call, video, or voice message. AI will assess the chance of deepfake or voice cloning.
+      </p>
+      <TextArea value={input} onChange={e => setInput(e.target.value)}
+        placeholder={"Describe the situation…\n\nExample:\n\"My manager called on video asking me to transfer ₹80,000 urgently. His face looked slightly blurry and his voice had a robotic echo.\""} />
+      <PrimaryBtn onClick={analyze} disabled={loading || !input.trim()} loading={loading}>
+        {loading ? "Checking…" : "Check for Deepfake"}
+      </PrimaryBtn>
+      {result && (
+        <ResultShell risk={result.likelihood}>
+          <Pill color={lc[result.likelihood] || C.muted} bg={(lc[result.likelihood] || C.muted) + "18"}>{result.likelihood} LIKELIHOOD</Pill>
+          <div style={{ color: C.text, marginTop: 10, marginBottom: 14, fontSize: 14 }}>{result.verdict}</div>
+          {result.warning_signs?.length > 0 && (<><SectionTitle>Warning signs</SectionTitle><BulletList items={result.warning_signs} color={C.warn} /></>)}
+          {result.verification_steps?.length > 0 && (<><SectionTitle>How to verify</SectionTitle><BulletList items={result.verification_steps} color={C.safe} /></>)}
+          <InfoBlock label="Key tip" color={C.violet}>{result.tip}</InfoBlock>
+        </ResultShell>
+      )}
+    </div>
+  );
+}
+
+// ── Tool: Password Checker ────────────────────────────────────────
+function PasswordChecker() {
+  const [pwd, setPwd] = useState("");
+  const [show, setShow] = useState(false);
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const analyze = async () => {
+    setLoading(true); setResult(null);
+    const r = parseJSON(await callClaude(
+      `Password security expert. Stats: length=${pwd.length}, upper=${/[A-Z]/.test(pwd)}, lower=${/[a-z]/.test(pwd)}, digit=${/\d/.test(pwd)}, symbol=${/[^A-Za-z0-9]/.test(pwd)}, common=${/(123|abc|pass|qwerty|admin|iloveyou)/i.test(pwd)}\nJSON only:\n{"strength":"VERY WEAK"|"WEAK"|"MODERATE"|"STRONG"|"VERY STRONG","score":0-100,"crack_time":"string","issues":["..."],"improvements":["..."],"suggested_pattern":"string"}`
+    ));
+    setResult(r || { strength: "ERROR", score: 0, crack_time: "Unknown", issues: ["Analysis failed."], improvements: [], suggested_pattern: "" });
+    setLoading(false);
+  };
+
+  const sc = { "VERY WEAK": C.critical, WEAK: C.danger, MODERATE: C.warn, STRONG: C.safe, "VERY STRONG": "#16a34a" };
+  const barW = pwd.length === 0 ? 0 : Math.min(100, pwd.length * 7);
+  const barC = pwd.length < 6 ? C.danger : pwd.length < 10 ? C.warn : C.safe;
+
+  return (
+    <div>
+      <p style={{ color: C.sub, fontSize: 13, lineHeight: 1.6, marginBottom: 14 }}>
+        Test any password. Only its properties are sent to AI — the password itself is never stored or transmitted.
+      </p>
+      <div style={{ position: "relative" }}>
+        <TextInput type={show ? "text" : "password"} value={pwd} onChange={e => setPwd(e.target.value)} placeholder="Enter a password to test…" />
+        <button onClick={() => setShow(s => !s)} style={{
+          position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)",
+          background: "none", border: "none", color: C.sub, cursor: "pointer", fontSize: 13, fontFamily: FONT,
+        }}>{show ? "Hide" : "Show"}</button>
+      </div>
+      {pwd && (
+        <div style={{ marginTop: 8 }}>
+          <div style={{ background: C.border, borderRadius: 4, height: 4 }}>
+            <div style={{ height: 4, borderRadius: 4, background: barC, width: `${barW}%`, transition: "width 0.3s, background 0.3s" }} />
+          </div>
+          <div style={{ color: barC, fontSize: 11, marginTop: 4 }}>{barW < 30 ? "Too short" : barW < 60 ? "Getting there" : "Good length"}</div>
+        </div>
+      )}
+      <PrimaryBtn onClick={analyze} disabled={loading || !pwd.trim()} loading={loading}>
+        {loading ? "Checking…" : "Check Password Strength"}
+      </PrimaryBtn>
+      {result && (
+        <ResultShell risk={result.strength === "VERY WEAK" || result.strength === "WEAK" ? "HIGH" : result.strength === "MODERATE" ? "MEDIUM" : "LOW"}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+            <div>
+              <Pill color={sc[result.strength] || C.muted} bg={(sc[result.strength] || C.muted) + "18"}>{result.strength}</Pill>
+              <div style={{ color: C.sub, fontSize: 13, marginTop: 8 }}>
+                Estimated crack time: <span style={{ color: C.text, fontWeight: 600 }}>{result.crack_time}</span>
+              </div>
+            </div>
+            <ScoreBadge score={result.score} color={sc[result.strength] || C.muted} />
+          </div>
+          {result.issues?.length > 0 && (<><SectionTitle>Issues</SectionTitle><BulletList items={result.issues} color={C.danger} /></>)}
+          {result.improvements?.length > 0 && (<><SectionTitle>How to improve</SectionTitle><BulletList items={result.improvements} color={C.safe} /></>)}
+          {result.suggested_pattern && <InfoBlock label="Suggested approach" color={C.violet}>{result.suggested_pattern}</InfoBlock>}
+        </ResultShell>
+      )}
+    </div>
+  );
+}
+
+// ── Tool: Privacy Score ───────────────────────────────────────────
+function PrivacyScore() {
+  const qs = [
+    { q: "Do you reuse the same password on multiple websites?", k: "reuse" },
+    { q: "Do you use 2-Factor Authentication (2FA)?", k: "tfa" },
+    { q: "Do you use a VPN regularly?", k: "vpn" },
+    { q: "Do you share personal info freely on social media?", k: "social" },
+    { q: "Do you connect to public WiFi without protection?", k: "wifi" },
+    { q: "Do you keep your devices and apps updated?", k: "update" },
+    { q: "Do you use encrypted messaging (Signal, WhatsApp)?", k: "encrypt" },
+    { q: "Have you checked if your data was leaked before?", k: "breach" },
+  ];
+  const [ans, setAns] = useState({});
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const allDone = qs.every(q => ans[q.k]);
+
+  const go = async () => {
+    setLoading(true); setResult(null);
+    const summary = qs.map(q => `${q.q}: ${ans[q.k]}`).join("\n");
+    const r = parseJSON(await callClaude(
+      `Privacy expert. Score based on:\n${summary}\nJSON only:\n{"score":0-100,"grade":"A"|"B"|"C"|"D"|"F","level":"Excellent"|"Good"|"Fair"|"Poor"|"Critical","top_risks":["...","...","..."],"quick_wins":["...","...","..."],"summary":"2 sentences max"}`
+    ));
+    setResult(r || { score: 0, grade: "?", level: "Error", top_risks: [], quick_wins: [], summary: "Try again." });
+    setLoading(false);
+  };
+
+  const gc = { A: C.safe, B: "#16a34a", C: C.warn, D: C.danger, F: C.critical };
+
+  return (
+    <div>
+      <p style={{ color: C.sub, fontSize: 13, lineHeight: 1.6, marginBottom: 16 }}>
+        Answer 8 questions honestly to get your personal privacy grade and a prioritised action list.
+      </p>
+      {qs.map(({ q, k }, idx) => (
+        <div key={k} style={{ marginBottom: 16 }}>
+          <div style={{ color: C.text, fontSize: 13, marginBottom: 8, lineHeight: 1.5 }}>{idx + 1}. {q}</div>
+          <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
+            {["Yes", "No", "Sometimes"].map(o => (
+              <button key={o} onClick={() => setAns(p => ({ ...p, [k]: o }))} style={{
+                padding: "7px 18px", borderRadius: 20, fontSize: 12, cursor: "pointer", fontFamily: FONT,
+                border: `1px solid ${ans[k] === o ? C.accent : C.border}`,
+                background: ans[k] === o ? C.accentLo : C.bg,
+                color: ans[k] === o ? C.accent : C.sub,
+                fontWeight: ans[k] === o ? 700 : 400, transition: "all 0.15s",
+              }}>{o}</button>
+            ))}
+          </div>
+        </div>
+      ))}
+      <div style={{ height: 1, background: C.border, margin: "8px 0 4px" }} />
+      <PrimaryBtn onClick={go} disabled={loading || !allDone} loading={loading}>
+        {loading ? "Calculating…" : `Calculate Privacy Score ${allDone ? "" : `(${Object.keys(ans).length}/8 answered)`}`}
+      </PrimaryBtn>
+      {result && (
+        <ResultShell risk={result.grade === "A" || result.grade === "B" ? "LOW" : result.grade === "C" ? "MEDIUM" : "HIGH"}>
+          <div style={{ display: "flex", alignItems: "center", gap: 20, marginBottom: 16 }}>
+            <div style={{ fontSize: 56, color: gc[result.grade], fontWeight: 900, lineHeight: 1, fontVariantNumeric: "tabular-nums" }}>
+              {result.grade}
+            </div>
+            <div>
+              <div style={{ color: gc[result.grade], fontSize: 24, fontWeight: 800 }}>{result.score}/100</div>
+              <div style={{ color: C.text, fontSize: 14 }}>{result.level} Privacy</div>
+              <div style={{ color: C.sub, fontSize: 12, marginTop: 4, lineHeight: 1.5 }}>{result.summary}</div>
+            </div>
+          </div>
+          <SectionTitle>Top risks</SectionTitle>
+          <BulletList items={result.top_risks} color={C.danger} />
+          <SectionTitle>Do these today</SectionTitle>
+          <BulletList items={result.quick_wins} color={C.safe} />
+        </ResultShell>
+      )}
+    </div>
+  );
+}
+
+// ── Tool: Threat Feed ─────────────────────────────────────────────
+function ThreatFeed() {
+  const [region, setRegion] = useState("India");
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const regions = ["India", "Pune / Maharashtra", "Global", "South Asia", "Europe", "USA"];
+  const lc = { CRITICAL: C.critical, HIGH: C.danger, MEDIUM: C.warn };
+
+  const go = async () => {
+    setLoading(true); setResult(null);
+    const r = parseJSON(await callClaude(
+      `Threat intelligence analyst. 2026 threat briefing for ${region}.\nJSON only:\n{"alerts":[{"level":"CRITICAL"|"HIGH"|"MEDIUM","title":"string","description":"string","action":"string"},{"level":"...","title":"...","description":"...","action":"..."},{"level":"...","title":"...","description":"...","action":"..."},{"level":"...","title":"...","description":"...","action":"..."}],"tip_of_day":"string","safe_tools":["...","...","..."]}`
+    ));
+    setResult(r || { alerts: [], tip_of_day: "Stay vigilant online.", safe_tools: [] });
+    setLoading(false);
+  };
+
+  return (
+    <div>
+      <p style={{ color: C.sub, fontSize: 13, lineHeight: 1.6, marginBottom: 14 }}>
+        Get an AI-generated cyberthreat briefing for your region, updated on demand.
+      </p>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginBottom: 14 }}>
+        {regions.map(r => (
+          <button key={r} onClick={() => setRegion(r)} style={{
+            padding: "7px 14px", borderRadius: 20, fontSize: 12, cursor: "pointer", fontFamily: FONT,
+            border: `1px solid ${region === r ? C.accent : C.border}`,
+            background: region === r ? C.accentLo : C.bg,
+            color: region === r ? C.accent : C.sub,
+            fontWeight: region === r ? 700 : 400,
+          }}>{r}</button>
+        ))}
+      </div>
+      <PrimaryBtn onClick={go} disabled={loading} loading={loading}>
+        {loading ? "Fetching threats…" : `Get ${region} Threat Feed`}
+      </PrimaryBtn>
+      {result && (
+        <div style={{ marginTop: 20 }}>
+          {result.alerts?.map((a, i) => (
+            <div key={i} style={{
+              background: C.surface, border: `1px solid ${(lc[a.level] || C.border) + "50"}`,
+              borderRadius: 12, padding: 16, marginBottom: 12,
+            }}>
+              <Pill color={lc[a.level] || C.muted}>{a.level}</Pill>
+              <div style={{ color: C.text, fontWeight: 600, marginTop: 10, marginBottom: 6, fontSize: 14 }}>{a.title}</div>
+              <div style={{ color: C.sub, fontSize: 13, lineHeight: 1.5, marginBottom: 10 }}>{a.description}</div>
+              <InfoBlock label="Action" color={C.accent}>{a.action}</InfoBlock>
+            </div>
+          ))}
+          {result.tip_of_day && <InfoBlock label="💡 Tip of the day" color={C.safe}>{result.tip_of_day}</InfoBlock>}
+          {result.safe_tools?.length > 0 && (
+            <div style={{ marginTop: 14 }}>
+              <SectionTitle>Recommended tools</SectionTitle>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginTop: 6 }}>
+                {result.safe_tools.map((t, i) => <Pill key={i} color={C.accent}>{t}</Pill>)}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Tool: URL Scanner ─────────────────────────────────────────────
+function URLScanner() {
+  const [url, setUrl] = useState("");
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const analyze = async () => {
+    setLoading(true); setResult(null);
+    const r = parseJSON(await callClaude(
+      `Cybersecurity URL analyst. Analyze for malware, phishing, scams:\n"${url}"\nJSON only:\n{"risk":"SAFE"|"LOW"|"MEDIUM"|"HIGH"|"CRITICAL","score":0-100,"verdict":"string","red_flags":["..."],"domain_analysis":"string","recommendation":"string","safe_to_visit":true|false}`
+    ));
+    setResult(r || { risk: "HIGH", verdict: "Analysis failed.", red_flags: [], recommendation: "Do not visit.", safe_to_visit: false });
+    setLoading(false);
+  };
+
+  return (
+    <div>
+      <p style={{ color: C.sub, fontSize: 13, lineHeight: 1.6, marginBottom: 14 }}>
+        Check any URL before clicking. Detects malware sites, phishing pages, suspicious redirects, and scam domains.
+      </p>
+      <TextInput value={url} onChange={e => setUrl(e.target.value)} placeholder="https://suspicious-link.com/offer" />
+      <PrimaryBtn onClick={analyze} disabled={loading || url.length < 4} loading={loading}>
+        {loading ? "Scanning…" : "Scan URL"}
+      </PrimaryBtn>
+      {result && (
+        <ResultShell risk={result.risk}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 14 }}>
+            <div>
+              <Pill color={riskColor(result.risk)} bg={riskBg(result.risk)}>{result.risk}</Pill>
+              <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 8 }}>
+                <span style={{ fontSize: 20 }}>{result.safe_to_visit ? "✅" : "🚫"}</span>
+                <span style={{ color: result.safe_to_visit ? C.safe : C.danger, fontWeight: 700, fontSize: 14 }}>
+                  {result.safe_to_visit ? "Safe to visit" : "Do not visit"}
+                </span>
+              </div>
+              <div style={{ color: C.text, fontSize: 13, marginTop: 8, lineHeight: 1.5 }}>{result.verdict}</div>
+            </div>
+            <ScoreBadge score={result.score} color={riskColor(result.risk)} />
+          </div>
+          {result.domain_analysis && <InfoBlock label="Domain analysis" color={C.violet}>{result.domain_analysis}</InfoBlock>}
+          {result.red_flags?.length > 0 && (<><SectionTitle>Red flags</SectionTitle><BulletList items={result.red_flags} color={C.warn} /></>)}
+          <InfoBlock label="Recommendation">{result.recommendation}</InfoBlock>
+        </ResultShell>
+      )}
+    </div>
+  );
+}
+
+// ── Tool: UPI Scam Detector ───────────────────────────────────────
+function UPIScamDetector() {
+  const [input, setInput] = useState("");
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const analyze = async () => {
+    setLoading(true); setResult(null);
+    const r = parseJSON(await callClaude(
+      `India UPI/digital payment scam expert 2026. Analyze:\n"${input}"\nCommon scams: KYC fraud, refund trick, lottery, screen sharing, fake support, QR collect, job fraud, OTP theft.\nJSON only:\n{"risk":"LOW"|"MEDIUM"|"HIGH"|"CRITICAL","scam_type":"string or null","verdict":"string","red_flags":["..."],"never_do":["..."],"what_to_do":"string","report_to":"string"}`
+    ));
+    setResult(r || { risk: "HIGH", verdict: "Failed to analyze.", red_flags: [], never_do: ["Never share OTP or UPI PIN"], what_to_do: "Do not proceed with any payment.", report_to: "cybercrime.gov.in or call 1930" });
+    setLoading(false);
+  };
+
+  return (
+    <div>
+      <p style={{ color: C.sub, fontSize: 13, lineHeight: 1.6, marginBottom: 14 }}>
+        Describe a suspicious UPI request, unexpected call, or payment scenario. Built specifically for Indian users.
+      </p>
+      <TextArea value={input} onChange={e => setInput(e.target.value)}
+        placeholder={"Describe what happened…\n\nExample:\n\"Someone called saying my PhonePe KYC expired and asked me to scan a QR code to re-verify my account.\""} />
+      <PrimaryBtn onClick={analyze} disabled={loading || !input.trim()} loading={loading}>
+        {loading ? "Checking…" : "Check for UPI Scam"}
+      </PrimaryBtn>
+      {result && (
+        <ResultShell risk={result.risk}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+            <Pill color={riskColor(result.risk)} bg={riskBg(result.risk)}>{result.risk} RISK</Pill>
+            {result.scam_type && <Pill color={C.violet}>{result.scam_type}</Pill>}
+          </div>
+          <div style={{ color: C.text, fontSize: 14, marginBottom: 14, lineHeight: 1.5 }}>{result.verdict}</div>
+          {result.red_flags?.length > 0 && (<><SectionTitle>Red flags</SectionTitle><BulletList items={result.red_flags} color={C.warn} /></>)}
+          {result.never_do?.length > 0 && (<><SectionTitle>Never do this</SectionTitle><BulletList items={result.never_do} color={C.danger} /></>)}
+          <InfoBlock label="What to do now" color={C.safe}>{result.what_to_do}</InfoBlock>
+          <InfoBlock label="Report to" color={C.accent}>{result.report_to}</InfoBlock>
+        </ResultShell>
+      )}
+    </div>
+  );
+}
+
+// ── Tool: Dark Web Monitor ────────────────────────────────────────
+function DarkWebMonitor() {
+  const [email, setEmail] = useState("");
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const check = async () => {
+    setLoading(true); setResult(null);
+    const domain = email.split("@")[1] || "unknown";
+    const r = parseJSON(await callClaude(
+      `Dark web & breach advisory expert. Email domain: ${domain}. Provider type: ${email.includes("gmail") ? "Gmail" : email.includes("yahoo") ? "Yahoo" : email.includes("outlook") || email.includes("hotmail") ? "Microsoft" : "custom domain"}.\nGive realistic advisory. Do NOT invent specific breach dates.\nJSON only:\n{"breach_likelihood":"LOW"|"MEDIUM"|"HIGH","common_breach_categories":["..."],"exposed_data_types":["..."],"immediate_actions":["...","...","..."],"monitoring_tips":["..."],"tools":["..."],"summary":"2 sentences"}`
+    ));
+    setResult(r || { breach_likelihood: "MEDIUM", common_breach_categories: [], exposed_data_types: [], immediate_actions: ["Change your password immediately.", "Enable 2FA on this account."], monitoring_tips: [], tools: ["haveibeenpwned.com"], summary: "Check haveibeenpwned.com directly for accurate breach data." });
+    setLoading(false);
+  };
+
+  const lc = { LOW: C.safe, MEDIUM: C.warn, HIGH: C.danger };
+
+  return (
+    <div>
+      <Notice color={C.warn}>
+        For real-time breach data, visit <strong>haveibeenpwned.com</strong> directly. This tool gives advisory guidance and protection steps.
+      </Notice>
+      <p style={{ color: C.sub, fontSize: 13, lineHeight: 1.6, marginBottom: 14 }}>
+        Enter your email to get breach risk advice and a personalised action plan based on your email provider.
+      </p>
+      <TextInput value={email} onChange={e => setEmail(e.target.value)} placeholder="yourname@gmail.com" />
+      <PrimaryBtn onClick={check} disabled={loading || !email.includes("@")} loading={loading}>
+        {loading ? "Checking…" : "Check Dark Web Exposure"}
+      </PrimaryBtn>
+      {result && (
+        <ResultShell risk={result.breach_likelihood}>
+          <Pill color={lc[result.breach_likelihood] || C.muted} bg={(lc[result.breach_likelihood] || C.muted) + "18"}>
+            {result.breach_likelihood} BREACH LIKELIHOOD
+          </Pill>
+          <div style={{ color: C.text, fontSize: 14, marginTop: 10, marginBottom: 14, lineHeight: 1.5 }}>{result.summary}</div>
+          {result.common_breach_categories?.length > 0 && (<><SectionTitle>Common breach categories for this type</SectionTitle><BulletList items={result.common_breach_categories} color={C.warn} /></>)}
+          {result.exposed_data_types?.length > 0 && (<><SectionTitle>Data types often exposed</SectionTitle><BulletList items={result.exposed_data_types} color={C.danger} /></>)}
+          <SectionTitle>Immediate actions</SectionTitle>
+          <BulletList items={result.immediate_actions} color={C.safe} />
+          {result.tools?.length > 0 && (
+            <div style={{ marginTop: 14 }}>
+              <SectionTitle>Monitoring tools</SectionTitle>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginTop: 6 }}>
+                {result.tools.map((t, i) => <Pill key={i} color={C.accent}>{t}</Pill>)}
+              </div>
+            </div>
+          )}
+        </ResultShell>
+      )}
+    </div>
+  );
+}
+
+// ── Tool: Email Header Analyzer ───────────────────────────────────
+function EmailHeaderAnalyzer() {
+  const [header, setHeader] = useState("");
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const analyze = async () => {
+    setLoading(true); setResult(null);
+    const r = parseJSON(await callClaude(
+      `Email forensics expert. Analyze headers for spoofing, fake senders, suspicious routing:\n"${header.substring(0, 900)}"\nJSON only:\n{"verdict":"LEGITIMATE"|"SUSPICIOUS"|"SPOOFED"|"UNKNOWN","risk":"LOW"|"MEDIUM"|"HIGH"|"CRITICAL","sender_analysis":"string","routing_analysis":"string","spf_dkim_status":"string","red_flags":["..."],"conclusion":"string"}`
+    ));
+    setResult(r || { verdict: "UNKNOWN", risk: "MEDIUM", red_flags: [], conclusion: "Could not parse headers." });
+    setLoading(false);
+  };
+
+  const vc = { LEGITIMATE: C.safe, SUSPICIOUS: C.warn, SPOOFED: C.danger, UNKNOWN: C.muted };
+
+  return (
+    <div>
+      <Notice color={C.accent} icon="ℹ️">
+        In Gmail: open email → three-dot menu → "Show original" → copy all headers and paste below.
+      </Notice>
+      <p style={{ color: C.sub, fontSize: 13, lineHeight: 1.6, marginBottom: 14 }}>
+        Paste raw email headers to detect sender spoofing, fake domains, and suspicious mail routing.
+      </p>
+      <TextArea value={header} onChange={e => setHeader(e.target.value)} rows={6}
+        placeholder={"Paste raw email headers here…\n\nReceived: from mail.example.com ([203.0.113.5])\nFrom: support@paypal.com\nReply-To: hacker@evil.ru\n…"} />
+      <PrimaryBtn onClick={analyze} disabled={loading || header.length < 20} loading={loading}>
+        {loading ? "Analyzing headers…" : "Analyze Email Headers"}
+      </PrimaryBtn>
+      {result && (
+        <ResultShell risk={result.risk}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+            <Pill color={vc[result.verdict] || C.muted} bg={(vc[result.verdict] || C.muted) + "18"}>{result.verdict}</Pill>
+            <Pill color={riskColor(result.risk)} bg={riskBg(result.risk)}>{result.risk} RISK</Pill>
+          </div>
+          {result.sender_analysis && <InfoBlock label="Sender analysis" color={C.accent}>{result.sender_analysis}</InfoBlock>}
+          {result.routing_analysis && <InfoBlock label="Routing analysis" color={C.violet}>{result.routing_analysis}</InfoBlock>}
+          {result.spf_dkim_status && <InfoBlock label="SPF / DKIM status" color={C.warn}>{result.spf_dkim_status}</InfoBlock>}
+          {result.red_flags?.length > 0 && (<><SectionTitle>Red flags</SectionTitle><BulletList items={result.red_flags} color={C.danger} /></>)}
+          <InfoBlock label="Conclusion" color={C.safe}>{result.conclusion}</InfoBlock>
+        </ResultShell>
+      )}
+    </div>
+  );
+}
+
+// ── Panel Map ─────────────────────────────────────────────────────
+const PANELS = [
+  PhishingDetector, DeepfakeAlert, PasswordChecker, PrivacyScore, ThreatFeed,
+  URLScanner, UPIScamDetector, DarkWebMonitor, EmailHeaderAnalyzer
+];
+
+// ── Landing Hero ──────────────────────────────────────────────────
+function Landing({ onEnter }) {
+  const features = [
+    ["🔍", "Phishing Detector"],
+    ["🎭", "Deepfake Alert"],
+    ["🔑", "Password Strength"],
+    ["📊", "Privacy Score"],
+    ["🚨", "Live Threat Feed"],
+    ["🌐", "URL Scanner"],
+    ["💸", "UPI Scam Check"],
+    ["🕵️", "Dark Web Monitor"],
+    ["📧", "Email Header Forensics"],
+  ];
+
+  return (
+    <div style={{ minHeight: "100vh", background: C.bg, fontFamily: FONT, display: "flex", flexDirection: "column" }}>
+      {/* Nav */}
+      <nav style={{ borderBottom: `1px solid ${C.border}`, padding: "16px 24px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <Logo size={26} />
+          <span style={{ fontWeight: 900, fontSize: 18, color: C.white }}>Shield<span style={{ color: C.accent }}>AI</span></span>
+          <span style={{ background: C.violet + "25", color: C.violet, borderRadius: 20, padding: "2px 10px", fontSize: 11, fontWeight: 700 }}>PRO</span>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span style={{ background: C.safe + "20", color: C.safe, borderRadius: 20, padding: "4px 12px", fontSize: 11, fontWeight: 700 }}>● LIVE</span>
+          <span style={{ color: C.sub, fontSize: 12 }}>🇮🇳 Made for India</span>
+        </div>
+      </nav>
+
+      {/* Hero */}
+      <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "60px 24px 40px", textAlign: "center" }}>
+        {/* Shield pulse */}
+        <div style={{ position: "relative", marginBottom: 36 }}>
+          <div style={{
+            width: 100, height: 100, borderRadius: "50%",
+            background: `radial-gradient(circle, ${C.accent}18, transparent 70%)`,
+            display: "flex", alignItems: "center", justifyContent: "center", fontSize: 52,
+            boxShadow: `0 0 0 1px ${C.accent}30, 0 0 40px ${C.accent}15`,
+          }}><Logo size={56} /></div>
+        </div>
+
+        <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 3, color: C.accent, marginBottom: 16, textTransform: "uppercase" }}>
+          AI-Powered Security
+        </div>
+
+        <h1 style={{ fontSize: "clamp(28px, 6vw, 48px)", fontWeight: 900, color: C.white, margin: "0 0 8px", lineHeight: 1.15, letterSpacing: -1 }}>
+          Your personal<br />
+          <span style={{ background: "linear-gradient(135deg, #3b82f6, #8b5cf6)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>
+            security guardian
+          </span>
+        </h1>
+
+        <p style={{ fontSize: 16, color: C.sub, maxWidth: 480, lineHeight: 1.7, margin: "16px auto 36px" }}>
+          9 AI tools to protect you from phishing, deepfakes, UPI fraud, dark web leaks, and more — all in one place.
+        </p>
+
+        <button onClick={onEnter} style={{
+          padding: "15px 40px", borderRadius: 12, border: "none", cursor: "pointer", fontFamily: FONT,
+          background: "linear-gradient(135deg, #3b82f6, #8b5cf6)", color: C.white,
+          fontWeight: 800, fontSize: 16, letterSpacing: 0.3,
+          boxShadow: `0 0 30px ${C.accent}30`,
+        }}>
+          Open ShieldAI →
+        </button>
+        <div style={{ color: C.muted, fontSize: 12, marginTop: 12 }}>Free · No sign-up · Your data stays private</div>
+
+        {/* Feature grid */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10, maxWidth: 480, width: "100%", marginTop: 52 }}>
+          {features.map(([icon, label]) => (
+            <div key={label} style={{
+              background: C.surface, border: `1px solid ${C.border}`,
+              borderRadius: 10, padding: "12px 10px", textAlign: "center",
+            }}>
+              <div style={{ fontSize: 22, marginBottom: 4 }}>{icon}</div>
+              <div style={{ color: C.sub, fontSize: 11, lineHeight: 1.3 }}>{label}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Footer */}
+      <div style={{ borderTop: `1px solid ${C.border}`, padding: "16px 24px", textAlign: "center", color: C.muted, fontSize: 11, lineHeight: 2 }}>
+        Powered by Claude AI · Cybercrime helpline: <span style={{ color: C.accent }}>1930</span> · Report at <span style={{ color: C.accent }}>cybercrime.gov.in</span>
+      </div>
+    </div>
+  );
+}
+
+// ── Main App ──────────────────────────────────────────────────────
+export default function ShieldAIPro() {
+  const [screen, setScreen] = useState("landing");
+  const [tab, setTab] = useState(0);
+  const scrollRef = useRef(null);
+  const Panel = PANELS[tab];
+
+  const switchTab = (i) => {
+    setTab(i);
+    scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  if (screen === "landing") return <Landing onEnter={() => setScreen("app")} />;
+
+  return (
+    <div style={{ minHeight: "100vh", background: C.bg, fontFamily: FONT, display: "flex", flexDirection: "column" }}>
+      <style>{`
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+        * { box-sizing: border-box; }
+        ::-webkit-scrollbar { width: 4px; height: 4px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #1e3056; border-radius: 4px; }
+        textarea, input { transition: border-color 0.2s; }
+        textarea::placeholder, input::placeholder { color: #334155; }
+      `}</style>
+
+      {/* Top bar */}
+      <div style={{ background: C.surface, borderBottom: `1px solid ${C.border}`, padding: "12px 20px", display: "flex", alignItems: "center", gap: 12, flexShrink: 0 }}>
+        <button onClick={() => setScreen("landing")} style={{ background: "none", border: "none", color: C.sub, cursor: "pointer", fontSize: 18, padding: 0, lineHeight: 1 }}>←</button>
+        <Logo size={24} />
+        <div>
+          <span style={{ fontWeight: 900, fontSize: 16, color: C.white }}>Shield<span style={{ color: C.accent }}>AI</span></span>
+          <span style={{ background: C.violet + "25", color: C.violet, borderRadius: 20, padding: "1px 8px", fontSize: 10, fontWeight: 700, marginLeft: 6 }}>PRO</span>
+        </div>
+        <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ color: C.muted, fontSize: 11 }}>🇮🇳</span>
+          <span style={{ background: C.safe + "20", color: C.safe, borderRadius: 20, padding: "3px 10px", fontSize: 10, fontWeight: 700 }}>● LIVE</span>
+        </div>
+      </div>
+
+      {/* Tab bar */}
+      <div style={{ background: C.surface, borderBottom: `1px solid ${C.border}`, overflowX: "auto", flexShrink: 0 }}>
+        <div style={{ display: "flex", minWidth: "max-content" }}>
+          {TABS.map((t, i) => (
+            <button key={i} onClick={() => switchTab(i)} style={{
+              padding: "10px 14px", background: "none", border: "none", cursor: "pointer", fontFamily: FONT,
+              color: tab === i ? C.accent : C.muted,
+              fontWeight: tab === i ? 700 : 400, fontSize: 11,
+              borderBottom: `2px solid ${tab === i ? C.accent : "transparent"}`,
+              display: "flex", flexDirection: "column", alignItems: "center", gap: 3,
+              transition: "color 0.15s", whiteSpace: "nowrap",
+            }}>
+              <span style={{ fontSize: 15 }}>{t.icon}</span>
+              <span>{t.short}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Scrollable content */}
+      <div ref={scrollRef} style={{ flex: 1, overflowY: "auto", padding: "20px 16px 40px" }}>
+        <div style={{ maxWidth: 640, margin: "0 auto" }}>
+          {/* Tool header */}
+          <div style={{ marginBottom: 20 }}>
+            <div style={{ fontSize: 11, color: C.muted, fontWeight: 700, letterSpacing: 1, marginBottom: 4, textTransform: "uppercase" }}>
+              ShieldAI Pro · Tool {tab + 1} of {TABS.length}
+            </div>
+            <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800, color: C.white }}>
+              {TABS[tab].icon} {TABS[tab].label}
+            </h2>
+          </div>
+
+          {/* Tool card */}
+          <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 16, padding: "22px 20px", animation: "fadeIn 0.25s ease" }}>
+            <Panel />
+          </div>
+
+          {/* Footer */}
+          <div style={{ textAlign: "center", marginTop: 28, color: C.muted, fontSize: 11, lineHeight: 2 }}>
+            Powered by Claude AI · Data never stored · Free to use<br />
+            Cybercrime: <span style={{ color: C.accent }}>1930</span> · <span style={{ color: C.accent }}>cybercrime.gov.in</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

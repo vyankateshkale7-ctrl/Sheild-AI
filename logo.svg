@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <linearGradient id="shieldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#8b5cf6"/>
+    </linearGradient>
+    <linearGradient id="checkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e0f2fe"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="6" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Background circle -->
+  <circle cx="100" cy="100" r="96" fill="#05080f"/>
+  <circle cx="100" cy="100" r="96" fill="none" stroke="#1e3056" stroke-width="2"/>
+
+  <!-- Shield shape -->
+  <path d="M100 28
+           L155 48
+           V96
+           C155 132 130 158 100 172
+           C70 158 45 132 45 96
+           V48
+           Z"
+        fill="url(#shieldGrad)" filter="url(#glow)"/>
+
+  <!-- Inner shield outline -->
+  <path d="M100 38
+           L145 55
+           V96
+           C145 126 124 148 100 160
+           C76 148 55 126 55 96
+           V55
+           Z"
+        fill="none" stroke="#ffffff" stroke-opacity="0.25" stroke-width="2"/>
+
+  <!-- Checkmark -->
+  <path d="M76 100 L93 117 L128 80"
+        fill="none" stroke="url(#checkGrad)" stroke-width="9"
+        stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Small AI dot accents -->
+  <circle cx="100" cy="28" r="4" fill="#3b82f6"/>
+  <circle cx="155" cy="48" r="3" fill="#8b5cf6"/>
+  <circle cx="45" cy="48" r="3" fill="#8b5cf6"/>
+</svg>
